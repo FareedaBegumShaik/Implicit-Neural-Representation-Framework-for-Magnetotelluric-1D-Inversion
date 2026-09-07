@@ -1,0 +1,11 @@
+{
+  "Dataset": "COPROD",
+  "Method": "Occam",
+  "Layers": 25,
+  "Trainable parameters": 25,
+  "Target RMS": 1.0,
+  "Final RMS": 0.9941570757518353,
+  "Epochs or iterations": 4.0,
+  "Inversion time (s)": 0.05240689998026937,
+  "End-to-end time (s)": 0.052434800076298416
+}

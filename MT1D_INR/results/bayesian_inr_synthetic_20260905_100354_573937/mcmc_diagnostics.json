@@ -1,0 +1,27 @@
+{
+  "method": "Affine-invariant ensemble MCMC",
+  "n_walkers": 82,
+  "burn_in_steps": 2000,
+  "production_steps": 4000,
+  "thin": 10,
+  "posterior_samples": 32800,
+  "acceptance_fraction": 0.15664430894308942,
+  "max_split_rhat": 2.1788490309753255,
+  "minimum_effective_sample_size": 490.58253978629375,
+  "elapsed_time_s": 119.09801710001193,
+  "diagnostic_status": "NOT_CONVERGED",
+  "dataset": "Synthetic",
+  "prior_mean_log10_ohm_m": 2.0,
+  "prior_level_sd_log10_ohm_m": 1.0,
+  "prior_difference_sd_log10_ohm_m": 0.35,
+  "posterior_bounds_log10_ohm_m": [
+    0.0,
+    4.0
+  ],
+  "mean_95_interval_width_log10_ohm_m": 1.00192075150358,
+  "posterior_space": "physical layer log10 resistivities, not network weights",
+  "reference_method": "INR",
+  "reference_model_final_rms": 0.9999136049959377,
+  "reference_model_iterations": 542,
+  "posterior_target_note": "INR- and Occam-initialized chains use the same likelihood, prior, bounds and mesh and therefore target the same physical-model posterior."
+}

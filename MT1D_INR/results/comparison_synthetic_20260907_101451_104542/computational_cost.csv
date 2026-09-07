@@ -1,0 +1,3 @@
+Dataset,Method,Layers,Trainable parameters,Target RMS,Final RMS,Epochs or iterations,Inversion time (s),End-to-end time (s)
+Synthetic,INR,40,25089,1.0,0.9999136049959377,542.0,7.47688139998354,7.480739900027402
+Synthetic,Occam,40,40,1.0,0.997086174511312,3.0,0.1450623000273481,0.14509170001838356

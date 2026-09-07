@@ -1,0 +1,2 @@
+dataset,method,run,seed,target_reached,epochs_or_iterations,forward_evaluations,jacobian_evaluations,linear_solves,inversion_time_s,end_to_end_time_s,model_or_trainable_parameters,joint_normalized_rms,resistivity_normalized_rms,phase_normalized_rms,maximum_absolute_resistivity_residual,maximum_absolute_phase_residual
+COPROD,INR,1,0,True,1043,1044,0,0,15.252086099935696,15.254476799978875,25089,0.9999826175248114,0.679827125836657,1.240066752106602,1.2350779639350018,2.3368306006154707

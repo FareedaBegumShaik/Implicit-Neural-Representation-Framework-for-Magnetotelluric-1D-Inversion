@@ -1,0 +1,157 @@
+{
+  "depth_control": "64 neurons per hidden layer; 1-5 hidden layers",
+  "width_control": "three hidden layers with a 2:2:1 width ratio",
+  "grid_control": "full factorial: 1-5 hidden layers x constant widths 16, 32, 64, 128",
+  "grid_architectures": {
+    "depth 1, width 16": [
+      1,
+      16,
+      1
+    ],
+    "depth 1, width 32": [
+      1,
+      32,
+      1
+    ],
+    "depth 1, width 64": [
+      1,
+      64,
+      1
+    ],
+    "depth 1, width 128": [
+      1,
+      128,
+      1
+    ],
+    "depth 2, width 16": [
+      1,
+      16,
+      16,
+      1
+    ],
+    "depth 2, width 32": [
+      1,
+      32,
+      32,
+      1
+    ],
+    "depth 2, width 64": [
+      1,
+      64,
+      64,
+      1
+    ],
+    "depth 2, width 128": [
+      1,
+      128,
+      128,
+      1
+    ],
+    "depth 3, width 16": [
+      1,
+      16,
+      16,
+      16,
+      1
+    ],
+    "depth 3, width 32": [
+      1,
+      32,
+      32,
+      32,
+      1
+    ],
+    "depth 3, width 64": [
+      1,
+      64,
+      64,
+      64,
+      1
+    ],
+    "depth 3, width 128": [
+      1,
+      128,
+      128,
+      128,
+      1
+    ],
+    "depth 4, width 16": [
+      1,
+      16,
+      16,
+      16,
+      16,
+      1
+    ],
+    "depth 4, width 32": [
+      1,
+      32,
+      32,
+      32,
+      32,
+      1
+    ],
+    "depth 4, width 64": [
+      1,
+      64,
+      64,
+      64,
+      64,
+      1
+    ],
+    "depth 4, width 128": [
+      1,
+      128,
+      128,
+      128,
+      128,
+      1
+    ],
+    "depth 5, width 16": [
+      1,
+      16,
+      16,
+      16,
+      16,
+      16,
+      1
+    ],
+    "depth 5, width 32": [
+      1,
+      32,
+      32,
+      32,
+      32,
+      32,
+      1
+    ],
+    "depth 5, width 64": [
+      1,
+      64,
+      64,
+      64,
+      64,
+      64,
+      1
+    ],
+    "depth 5, width 128": [
+      1,
+      128,
+      128,
+      128,
+      128,
+      128,
+      1
+    ]
+  },
+  "submitted_architecture": [
+    1,
+    128,
+    128,
+    64,
+    1
+  ],
+  "seeds_per_architecture": 3,
+  "fresh_execution": true,
+  "explicit_INR_regularization": false
+}

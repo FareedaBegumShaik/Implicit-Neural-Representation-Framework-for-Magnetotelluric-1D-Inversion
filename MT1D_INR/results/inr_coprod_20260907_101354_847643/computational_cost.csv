@@ -1,0 +1,2 @@
+Dataset,Method,Layers,Trainable parameters,Target RMS,Final RMS,Epochs or iterations,Inversion time (s),End-to-end time (s)
+COPROD,INR,25,25089,1.0,0.9999826175248114,1043.0,10.662334199994802,10.664080699905753

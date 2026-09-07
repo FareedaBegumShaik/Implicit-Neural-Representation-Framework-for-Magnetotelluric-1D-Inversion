@@ -1,0 +1,11 @@
+{
+  "Dataset": "COPROD",
+  "Method": "INR",
+  "Layers": 25,
+  "Trainable parameters": 25089,
+  "Target RMS": 1.0,
+  "Final RMS": 0.9999826175248114,
+  "Epochs or iterations": 1043.0,
+  "Inversion time (s)": 10.662334199994802,
+  "End-to-end time (s)": 10.664080699905753
+}

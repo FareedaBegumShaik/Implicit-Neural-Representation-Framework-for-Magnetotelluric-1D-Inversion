@@ -1,0 +1,38 @@
+{
+  "dataset": "Synthetic",
+  "posterior_definition": "One physical-layer posterior with identical likelihood, Gaussian prior, bounds and mesh; only MCMC initialization differs.",
+  "INR_reference_RMS": 0.9999136049959377,
+  "Occam_reference_RMS": 0.997086174511312,
+  "INR_initialized_diagnostics": {
+    "method": "Affine-invariant ensemble MCMC",
+    "n_walkers": 82,
+    "burn_in_steps": 2000,
+    "production_steps": 4000,
+    "thin": 10,
+    "posterior_samples": 32800,
+    "acceptance_fraction": 0.15664430894308942,
+    "max_split_rhat": 2.1788490309753255,
+    "minimum_effective_sample_size": 490.58253978629375,
+    "elapsed_time_s": 103.5753292000154,
+    "diagnostic_status": "NOT_CONVERGED"
+  },
+  "Occam_initialized_diagnostics": {
+    "method": "Affine-invariant ensemble MCMC",
+    "n_walkers": 82,
+    "burn_in_steps": 2000,
+    "production_steps": 4000,
+    "thin": 10,
+    "posterior_samples": 32800,
+    "acceptance_fraction": 0.15802845528455284,
+    "max_split_rhat": 1.9314928712456851,
+    "minimum_effective_sample_size": 490.6323250720682,
+    "elapsed_time_s": 113.03589970001485,
+    "diagnostic_status": "NOT_CONVERGED"
+  },
+  "both_chains_passed": false,
+  "mean_absolute_posterior_median_difference_log10_ohm_m": 0.022401394768015382,
+  "maximum_absolute_posterior_median_difference_log10_ohm_m": 0.07358385360374009,
+  "mean_INR_initialized_95_width_log10_ohm_m": 1.00192075150358,
+  "mean_Occam_initialized_95_width_log10_ohm_m": 0.9914719952828654,
+  "mean_95_interval_overlap_fraction": 0.8938358472254967
+}

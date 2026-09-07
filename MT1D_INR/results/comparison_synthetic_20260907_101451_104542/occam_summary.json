@@ -1,0 +1,11 @@
+{
+  "Dataset": "Synthetic",
+  "Method": "Occam",
+  "Layers": 40,
+  "Trainable parameters": 40,
+  "Target RMS": 1.0,
+  "Final RMS": 0.997086174511312,
+  "Epochs or iterations": 3.0,
+  "Inversion time (s)": 0.1450623000273481,
+  "End-to-end time (s)": 0.14509170001838356
+}

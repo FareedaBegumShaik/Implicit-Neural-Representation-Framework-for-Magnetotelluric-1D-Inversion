@@ -1,0 +1,32 @@
+{
+  "workflow": "fresh equal-target comparison",
+  "dataset": "COPROD",
+  "configuration": {
+    "target_rms": 1.0,
+    "starting_rho_ohm_m": 100.0,
+    "min_epochs": 10,
+    "patience": 1200,
+    "min_delta": 1e-06,
+    "cpu_threads": 1,
+    "device": "cpu",
+    "occam_iterations": 50,
+    "occam_lambda0": 10.0,
+    "occam_lambda_factor": 10.0,
+    "occam_lambda_min": 0.0001,
+    "occam_lambda_max": 100000.0,
+    "occam_lambda_searches": 10,
+    "occam_jacobian_step": 0.0001,
+    "occam_target_tolerance": 0.01,
+    "occam_linear_ridge": 1e-10
+  },
+  "hardware": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel",
+    "python": "3.13.5",
+    "torch": "2.9.0+cpu",
+    "device": "cpu",
+    "cpu_threads": 1
+  },
+  "cache_policy": "fresh execution; prior inversion files are never loaded",
+  "explicit_inr_regularization": false
+}

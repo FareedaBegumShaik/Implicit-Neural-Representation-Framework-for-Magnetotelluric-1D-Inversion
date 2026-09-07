@@ -1,0 +1,11 @@
+{
+  "Dataset": "Synthetic",
+  "Method": "INR",
+  "Layers": 40,
+  "Trainable parameters": 25089,
+  "Target RMS": 1.0,
+  "Final RMS": 0.9996260893043079,
+  "Median epochs or iterations": 536.0,
+  "Median inversion time (s)": 12.065143850049935,
+  "Median end-to-end time (s)": 12.072471700026654
+}

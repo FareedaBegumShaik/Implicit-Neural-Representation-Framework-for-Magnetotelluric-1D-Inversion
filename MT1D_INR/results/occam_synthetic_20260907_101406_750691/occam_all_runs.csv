@@ -1,0 +1,2 @@
+dataset,method,run,seed,target_reached,epochs_or_iterations,forward_evaluations,jacobian_evaluations,linear_solves,inversion_time_s,end_to_end_time_s,model_or_trainable_parameters,joint_normalized_rms,resistivity_normalized_rms,phase_normalized_rms,maximum_absolute_resistivity_residual,maximum_absolute_phase_residual,depth_averaged_log10_model_rmse
+Synthetic,Occam,1,0,True,3,180,4,16,0.12006319989450276,0.12009199999738485,40,0.997086174511312,1.1009372500895636,0.8810782315824371,3.8629969924298813,2.107296351636535,0.20190356970822337
