@@ -1,0 +1,27 @@
+{
+  "key": "coprod",
+  "display_name": "COPROD",
+  "data_csv": "../data/coprod_mt.csv",
+  "columns": {
+    "period_s": "period_s",
+    "log10_rho_app": "log10_rho_app",
+    "phase_deg": "phase_deg",
+    "sigma_log10_rho": "sigma_log10_rho",
+    "sigma_phase_deg": "sigma_phase_deg"
+  },
+  "mesh": {"spacing": "log", "n_layers": 25, "first_boundary_m": 1.0, "zmax_m": 1000000.0},
+  "inr": {
+    "output_activation": "tanh",
+    "output_offset": 1.5,
+    "output_scale": 1.5,
+    "learning_rate": 0.001,
+    "max_epochs": 4000
+  },
+  "posterior": {
+    "mean_log10_ohm_m": 2.25,
+    "level_sd_log10_ohm_m": 0.75,
+    "difference_sd_log10_ohm_m": 0.30,
+    "bounds_log10_ohm_m": [1.5, 3.0]
+  },
+  "plot": {"max_depth_m": 110000.0, "log_depth": true, "model_x": "log10"}
+}

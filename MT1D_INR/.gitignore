@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+results/*
+!results/.gitkeep
+!results/equivalence_20260906_225851_607315/
+!results/equivalence_20260906_225851_607315/*

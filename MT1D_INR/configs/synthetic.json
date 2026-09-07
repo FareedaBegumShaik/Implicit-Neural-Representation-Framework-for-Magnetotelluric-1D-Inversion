@@ -1,0 +1,31 @@
+{
+  "key": "synthetic",
+  "display_name": "Synthetic",
+  "data_csv": "../data/synthetic_mt.csv",
+  "columns": {
+    "frequency_hz": "frequency_hz",
+    "log10_rho_app": "log10_rho_app",
+    "phase_deg": "phase_deg",
+    "sigma_log10_rho": "sigma_log10_rho",
+    "sigma_phase_deg": "sigma_phase_deg"
+  },
+  "mesh": {"spacing": "linear", "n_layers": 40, "zmax_m": 9786.0},
+  "inr": {
+    "output_activation": "sigmoid",
+    "log10_output_bounds": [0.0, 4.0],
+    "learning_rate": 0.003,
+    "max_epochs": 1800
+  },
+  "posterior": {
+    "mean_log10_ohm_m": 2.0,
+    "level_sd_log10_ohm_m": 1.0,
+    "difference_sd_log10_ohm_m": 0.35,
+    "bounds_log10_ohm_m": [0.0, 4.0]
+  },
+  "plot": {"max_depth_m": 9786.0, "log_depth": false, "model_x": "resistivity"},
+  "true_model": {
+    "rho_ohm_m": [250.0, 25.0, 100.0, 10.0, 25.0],
+    "finite_thickness_m": [600.0, 1391.0, 3795.0, 4000.0]
+  }
+}
+
