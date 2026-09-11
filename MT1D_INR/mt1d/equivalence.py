@@ -39,7 +39,9 @@ MODEL_DEPTH_MAX_M = 100.0
 
 def _synthetic_case() -> CaseData:
     """Noise-free MT response with error floors defining acceptable misfit."""
-    frequency = np.logspace(-1.0, 5.0, 70)
+    # 35 logarithmic samples over T = 10^-7 to 10^0 s.  The equivalent
+    # frequency array is stored in ascending order from 10^0 to 10^7 Hz.
+    frequency = np.logspace(0.0, 7.0, 35)
     log_rho, phase = mt_forward_numpy(np.log10(TRUE_RHO), TRUE_H, frequency)
     return CaseData(
         key="conductance_equivalence", display_name="Thin-conductor equivalence",
