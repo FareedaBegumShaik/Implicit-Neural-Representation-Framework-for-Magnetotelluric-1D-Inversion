@@ -1,0 +1,40 @@
+{
+  "experiment": "one synthetic truth inverted from multiple INR initializations",
+  "interpretation": "optimization-initialization ensemble, not Bayesian posterior",
+  "architecture": "1-128-128-64-1",
+  "explicit_regularization": false,
+  "true_model": {
+    "rho_ohm_m": [
+      400.0,
+      40.0,
+      1000.0
+    ],
+    "finite_layer_thickness_m": [
+      30.0,
+      10.0
+    ]
+  },
+  "requested_runs": 100,
+  "target_converged_runs": 100,
+  "target_rms": 1.0,
+  "representative_seed": 54,
+  "representative_rms": 0.25368333233429,
+  "representative_epochs": 100,
+  "representative_time_s": 0.44457100005820394,
+  "recovered_model": {
+    "rho_ohm_m": [
+      406.5738525390625,
+      68.46153259277344,
+      1024.7967529296875
+    ],
+    "finite_layer_thickness_m": [
+      27.289491653442383,
+      18.148326873779297
+    ]
+  },
+  "true_middle_conductance_S": 0.25,
+  "recovered_middle_conductance_S": 0.26508794335251223,
+  "middle_conductance_relative_error_percent": 6.035177341004894,
+  "rho2_h2_Pearson_correlation": 0.9957994917879018,
+  "median_inversion_time_s": 0.4592805999564007
+}
