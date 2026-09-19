@@ -1,0 +1,54 @@
+{
+  "experiment": "four-layer thin-conductor INR equivalence test",
+  "interpretation": "optimization-initialization ensemble, not Bayesian posterior",
+  "architecture": "1-128-128-64-1",
+  "learning_rate": 0.003,
+  "explicit_regularization": false,
+  "period_range_s": [
+    0.001,
+    1000.0
+  ],
+  "period_count": 61,
+  "inversion_mesh": "250-m fixed layers to 60 km plus half-space",
+  "noise_added": false,
+  "rho_error_fraction": 0.05,
+  "sigma_log10_rho": 0.021189299069938092,
+  "sigma_phase_deg": 2.862405226111748,
+  "true_model": {
+    "rho_ohm_m": [
+      10000.0,
+      5.0,
+      10000.0,
+      1000.0
+    ],
+    "finite_thickness_m": [
+      20000.0,
+      1000.0,
+      19000.0
+    ],
+    "thin_conductor_20_21_km_conductance_S": 200.0,
+    "lower_crust_20_40_km_conductance_S": 201.9
+  },
+  "requested_runs": 100,
+  "target_converged_runs": 100,
+  "target_rms": 1.0,
+  "displayed_solution": "ensemble median of target-converged runs",
+  "ensemble_median_response_rms": 0.9555742568284039,
+  "median_epochs": 273.0,
+  "median_conductance_metrics": {
+    "target_20_21_km_conductance_S": 38.88169358989814,
+    "lower_crust_20_40_km_conductance_S": 188.66000601709905,
+    "conductive_anomaly_conductance_S": 189.31213289916147,
+    "effective_conductor_thickness_m": 20050.062578222783,
+    "effective_conductor_resistivity_ohm_m": 105.57010156529978,
+    "minimum_lower_crust_resistivity_ohm_m": 22.402718661386974,
+    "minimum_resistivity_depth_m": 20838.548185231542
+  },
+  "median_target_20_21_km_conductance_S": 38.88169358989814,
+  "p2_5_target_20_21_km_conductance_S": 28.294185393999456,
+  "p97_5_target_20_21_km_conductance_S": 46.986065147752335,
+  "median_lower_crust_20_40_km_conductance_S": 188.66000601709905,
+  "p2_5_lower_crust_20_40_km_conductance_S": 181.0143554200665,
+  "p97_5_lower_crust_20_40_km_conductance_S": 195.03936900457506,
+  "median_inversion_time_s": 24.665319949999684
+}

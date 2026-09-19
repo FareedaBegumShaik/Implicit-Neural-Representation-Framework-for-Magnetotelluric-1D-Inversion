@@ -1,0 +1,7 @@
+Model,Region,Depth (km),Resistivity (ohm m),Thickness (km),Conductance (S)
+Synthetic truth,Upper crust,0-20,10000.0,20.0,2.0
+Synthetic truth,Thin conductor,20-21,5.0,1.0,200.0
+Synthetic truth,Resistive lower crust,21-40,10000.0,19.0,1.9
+Synthetic truth,Upper mantle,>40,1000.0,nan,nan
+INR ensemble median,Effective conductive anomaly,20-40,105.57010156529978,20.050062578222782,189.31213289916147
+INR ensemble median,Complete lower crust,20-40,nan,20.0,188.66000601709905
