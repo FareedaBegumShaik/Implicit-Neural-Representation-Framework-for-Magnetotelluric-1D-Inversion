@@ -33,11 +33,15 @@ figures plus common-target data/model fits, signed normalized residuals, combine
 convergence, performance metrics, and the INR–Occam computational-cost table.
 - Architecture Study: INR architecture depth study, width study and combination of
 depth and width study.
-- Equivalence test: A 3-layer model case study with the middle conductive layer and 
-obtained identical inverted model with different resistivity and thickness values because
-of the nearly similar longitudinal conductance of the middle conductive layer.
-- Bayesian MCMC and 100-seed initialization: These are intentionally a separate command because these are more 
-expensive and its samples describe posterior uncertainty and optimization stability. It creates posterior 
+- Equivalence tests: the Alan Jones example uses a 20-km-thick, 100 ohm m
+  lower crust with 200 S longitudinal conductance. A separate original
+  synthetic example uses 400/40/1000 ohm m layers and jointly estimates the
+  layer resistivities and thicknesses. Both use one synthetic truth, compare
+  it with ensemble-median INR results and report data fits, normalized
+  residuals, convergence and initialization stability. No second prescribed
+  model is used.
+- Bayesian MCMC and 100-seed initialization: These are intentionally separate commands because they are more
+expensive; their samples describe posterior uncertainty and optimization stability. They create posterior
 predictive data intervals, a model credible interval, diagnostics, samples, and a numerical summary.
 
 ## Layout
@@ -88,6 +92,10 @@ python scripts/compare_synthetic.py
 python scripts/compare_coprod.py
 ```
 
+Each comparison performs one INR inversion and one Occam inversion after an
+untimed warm-up. INR initialization variability is evaluated separately by
+the 100-seed optimization-stability workflow.
+
 ### Bayesian posterior UQ (MCMC)
 
 ```powershell
@@ -103,7 +111,13 @@ physical-layer posterior because their likelihood, prior, bounds and mesh are
 identical. Agreement between the two independently initialized chains is a
 useful convergence check; they are not two different posterior definitions.
 Each Bayesian script produces its own PNG/PDF figure during the same execution.
-Increase burn-in and production steps when diagnostics report `NOT_CONVERGED`.
+The default convergence-controlled MCMC run uses 20,000 burn-in steps and up
+to 250,000 production steps with a thinning interval of 50. Diagnostics are
+checked every 20,000 production steps after a minimum of 40,000 steps. The run
+stops only after two consecutive checks satisfy split-Rhat <= 1.05, minimum
+effective sample size >= 400 and an acceptance fraction between 0.1 and 0.8.
+If the maximum is reached first, the diagnostic JSON reports `NOT_CONVERGED`
+and its intervals must not be treated as definitive posterior results.
 
 ### Compare the independently initialized Bayesian ensembles directly
 
@@ -118,15 +132,33 @@ Figures are always created, matching the behavior of the earlier Bayesian
 script. Convergence values are stored in the accompanying diagnostic JSON;
 inspect them before treating an interval as a final posterior result.
 
-### Conductance-equivalence experiment
+### Conductance-equivalence experiments
 
 ```powershell
+# Alan Jones lower-crust model
 python scripts/equivalence_test.py
+
+# Original 400/40/1000 ohm m thin-conductor model
+python scripts/equivalence_synthetic_test.py
+
+# Four-layer 1-km lower-crustal thin conductor
+python scripts/equivalence_thin_conductor_test.py
 ```
 
-This preserves the experiment-specific `1-64-64-32-1` INR and plots both true
-model, recovered model, observed data with error bars and recovered fits, pearson 
-parameter correlation, conductance trade-off, parameter histograms and convergence.
+The Alan Jones experiment uses the submitted `1-128-128-64-1` INR, periods
+from 10^-3 to 10^3 s,
+5% impedance-equivalent uncertainty floors and a fixed 1-km inversion mesh to
+60 km. The original synthetic experiment uses the 400/40/1000 ohm m model,
+periods from 10^-5 to 10^0 s (five samples per decade), and jointly recovers three resistivities and two
+finite-layer thicknesses. Both workflows display ensemble-median models and
+responses and produce signed normalized residuals, convergence, initialization
+histograms, parameter tables and numerical summaries. The original synthetic
+test additionally reports the rho2-h2 correlation and conductance trade-off.
+The separate four-layer workflow uses 10,000/5/10,000/1,000 ohm m layers
+with finite thicknesses of 20/1/19 km. It uses a 250-m inversion mesh and
+reports INR conductance for both the known 20-21 km target interval and the
+complete 20-40 km lower crust, so conductance remains interpretable when the
+continuous INR broadens the thin conductor.
 
 ### Width and depth architecture study
 
@@ -151,6 +183,27 @@ tests every combination of 1-5 hidden layers with constant widths of 16, 32,
 With the default 10 seeds per architecture, `all` performs 300 fresh INR
 inversions (5 depth + 5 width + 20 grid architectures). Use, for example,
 `--seeds-per-architecture 3` for an initial screening run.
+
+### Regularization and noise-robustness study
+
+```powershell
+python scripts/regularization_noise_robustness.py --device auto
+```
+
+The default experiment generates 20 independent Gaussian noise realizations
+from the configured clean synthetic model. It runs the submitted INR without
+an explicit penalty and fixed Occam regularization weights of 0.1, 1, 10, 100
+and 1000. The INR initialization seed is held fixed because initialization
+variability is tested separately. Complete lambda-sweep results and a matched-
+RMS INR/Occam comparison are both saved. Outputs include noisy- and clean-data
+RMS, model RMSE, first-difference roughness, total variation, model variability,
+paper-style figures, CSV tables and a compressed NumPy archive.
+
+For a quick smoke test only:
+
+```powershell
+python scripts/regularization_noise_robustness.py --noise-realizations 2 --max-epochs 20 --occam-iterations 3
+```
 
 ## Using another MT dataset
 

@@ -1,4 +1,4 @@
-"""Invert one three-layer truth and quantify INR conductance equivalence."""
+"""Run the single-truth lower-crustal INR conductance-equivalence test."""
 from _cli import equivalence
 
 if __name__ == "__main__":

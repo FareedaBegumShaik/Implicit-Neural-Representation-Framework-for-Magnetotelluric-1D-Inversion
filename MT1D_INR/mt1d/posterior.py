@@ -84,8 +84,34 @@ def autocorrelation_time(chain: np.ndarray) -> np.ndarray:
     return tau
 
 
+def _mcmc_diagnostics(chain: np.ndarray, acceptance: float
+                      ) -> tuple[float, float, bool]:
+    """Return max split-Rhat, minimum ESS and the diagnostic decision."""
+    rhat = split_rhat(chain)
+    tau = autocorrelation_time(chain)
+    ess = chain.shape[0] * chain.shape[1] / tau
+    max_rhat = float(np.max(rhat))
+    min_ess = float(np.min(ess))
+    passed = max_rhat <= 1.05 and min_ess >= 400 and 0.1 <= acceptance <= 0.8
+    return max_rhat, min_ess, passed
+
+
 def run_mcmc(case: CaseData, start: np.ndarray, burn: int, steps: int,
-             thin: int, walkers: int | None, seed: int) -> tuple[np.ndarray, dict[str, Any]]:
+             thin: int, walkers: int | None, seed: int,
+             min_steps: int = 40000, check_every: int = 20000,
+             required_passes: int = 2) -> tuple[np.ndarray, dict[str, Any]]:
+    """Run MCMC until diagnostics pass repeatedly or ``steps`` is exhausted.
+
+    ``steps`` is the maximum number of production iterations. Diagnostics are
+    checked every ``check_every`` iterations after ``min_steps``. Requiring
+    consecutive passes guards against accepting a transient threshold crossing.
+    """
+    if burn < 0 or steps < 1 or thin < 1:
+        raise ValueError("burn must be non-negative; steps and thin must be positive.")
+    if min_steps < 1 or min_steps > steps:
+        raise ValueError("min_steps must be between 1 and steps.")
+    if check_every < 1 or required_passes < 1:
+        raise ValueError("check_every and required_passes must be positive.")
     nwalkers = max(2 * start.size + 2, 64) if walkers is None else walkers
     if nwalkers < 2 * start.size or nwalkers % 2:
         raise ValueError("walkers must be even and at least twice the number of layers.")
@@ -98,26 +124,53 @@ def run_mcmc(case: CaseData, start: np.ndarray, burn: int, steps: int,
     even, odd = np.arange(0, nwalkers, 2), np.arange(1, nwalkers, 2)
     accepted = attempted = 0
     stored: list[np.ndarray] = []
+    production_steps = 0
+    consecutive_passes = 0
+    stopped_after_convergence = False
     started = time.perf_counter()
     for iteration in range(burn + steps):
         a, n = _update(ensemble, logp, even, odd, evaluator, rng)
         b, m = _update(ensemble, logp, odd, even, evaluator, rng)
         accepted, attempted = accepted + a + b, attempted + n + m
-        if iteration >= burn and (iteration - burn) % thin == 0:
-            stored.append(ensemble.copy())
-        if (iteration + 1) % 500 == 0:
+        if iteration >= burn:
+            production_steps = iteration - burn + 1
+            if (production_steps - 1) % thin == 0:
+                stored.append(ensemble.copy())
+            should_check = (production_steps >= min_steps and
+                            (production_steps % check_every == 0 or
+                             production_steps == steps))
+            if should_check:
+                acceptance = accepted / attempted
+                max_rhat, min_ess, passed = _mcmc_diagnostics(
+                    np.asarray(stored), acceptance)
+                consecutive_passes = consecutive_passes + 1 if passed else 0
+                print(f"MCMC diagnostic at production step {production_steps}: "
+                      f"Rhat={max_rhat:.4f}, ESS={min_ess:.1f}, "
+                      f"acceptance={acceptance:.3f}, "
+                      f"consecutive passes={consecutive_passes}/{required_passes}")
+                if consecutive_passes >= required_passes:
+                    stopped_after_convergence = True
+                    break
+        if (iteration + 1) % 5000 == 0:
             print(f"MCMC {iteration + 1}/{burn + steps}; acceptance={accepted / attempted:.3f}")
     chain = np.asarray(stored)
-    rhat, tau = split_rhat(chain), autocorrelation_time(chain)
-    ess = chain.shape[0] * chain.shape[1] / tau
     acceptance = accepted / attempted
-    passed = np.max(rhat) <= 1.05 and np.min(ess) >= 400 and 0.1 <= acceptance <= 0.8
+    max_rhat, min_ess, diagnostic_thresholds_passed = _mcmc_diagnostics(
+        chain, acceptance)
+    passed = diagnostic_thresholds_passed and (
+        stopped_after_convergence or required_passes == 1)
     return chain.reshape(-1, start.size), {
         "method": "Affine-invariant ensemble MCMC", "n_walkers": nwalkers,
-        "burn_in_steps": burn, "production_steps": steps, "thin": thin,
+        "burn_in_steps": burn, "production_steps": production_steps,
+        "maximum_production_steps": steps, "thin": thin,
+        "minimum_production_steps": min_steps,
+        "diagnostic_check_interval": check_every,
+        "required_consecutive_passes": required_passes,
+        "consecutive_passes_achieved": consecutive_passes,
+        "stopped_after_convergence": stopped_after_convergence,
         "posterior_samples": int(chain.shape[0] * chain.shape[1]),
-        "acceptance_fraction": float(acceptance), "max_split_rhat": float(np.max(rhat)),
-        "minimum_effective_sample_size": float(np.min(ess)),
+        "acceptance_fraction": float(acceptance), "max_split_rhat": max_rhat,
+        "minimum_effective_sample_size": min_ess,
         "elapsed_time_s": float(time.perf_counter() - started),
         "diagnostic_status": "PASS" if passed else "NOT_CONVERGED",
     }
@@ -192,42 +245,42 @@ def plot_posterior_comparison(case: CaseData, inr_samples: np.ndarray,
 
     axes[0].fill_between(period[order], 10.0 ** inr_rho[0, order],
                          10.0 ** inr_rho[2, order], color="#2166ac", alpha=0.18,
-                         label="95% posterior: INR start")
+                         label="95% posterior: INR")
     axes[0].fill_between(period[order], 10.0 ** occam_rho[0, order],
                          10.0 ** occam_rho[2, order], color="#b2182b", alpha=0.16,
-                         label="95% posterior: Occam start")
+                         label="95% posterior: Occam")
     axes[0].plot(period[order], 10.0 ** inr_rho[1, order], color="#2166ac",
-                 lw=1.8, label="Median: INR start")
+                 lw=1.8, label="Median: INR")
     axes[0].plot(period[order], 10.0 ** occam_rho[1, order], color="#b2182b",
-                 ls="--", lw=1.8, label="Median: Occam start")
+                 ls="--", lw=1.8, label="Median: Occam")
     axes[0].errorbar(period[order], observed[order],
                      yerr=np.vstack((low, high))[:, order], fmt="ko", ms=3,
                      capsize=1.3, label="Observed")
 
     axes[1].fill_between(period[order], inr_phase[0, order], inr_phase[2, order],
                          color="#2166ac", alpha=0.18,
-                         label="95% posterior: INR start")
+                         label="95% posterior: INR")
     axes[1].fill_between(period[order], occam_phase[0, order], occam_phase[2, order],
                          color="#b2182b", alpha=0.16,
-                         label="95% posterior: Occam start")
+                         label="95% posterior: Occam")
     axes[1].plot(period[order], inr_phase[1, order], color="#2166ac", lw=1.8,
-                 label="Median: INR start")
+                 label="Median: INR")
     axes[1].plot(period[order], occam_phase[1, order], color="#b2182b", ls="--",
-                 lw=1.8, label="Median: Occam start")
+                 lw=1.8, label="Median: Occam")
     axes[1].errorbar(period[order], case.phase_obs_deg[order],
                      yerr=case.sigma_phase_deg[order], fmt="ko", ms=3,
                      capsize=1.3, label="Observed")
 
     axes[2].fill_betweenx(depth, _x(case, inr_model[0]), _x(case, inr_model[2]),
                           color="#2166ac", alpha=0.18,
-                          label="95% posterior: INR start")
+                          label="95% posterior: INR")
     axes[2].fill_betweenx(depth, _x(case, occam_model[0]), _x(case, occam_model[2]),
                           color="#b2182b", alpha=0.16,
-                          label="95% posterior: Occam start")
+                          label="95% posterior: Occam")
     axes[2].plot(_x(case, inr_model[1]), depth, color="#2166ac", lw=1.8,
-                 label="Median: INR start")
+                 label="Median: INR")
     axes[2].plot(_x(case, occam_model[1]), depth, color="#b2182b", ls="--",
-                 lw=1.8, label="Median: Occam start")
+                 lw=1.8, label="Median: Occam")
     if inr_reference is not None:
         axes[2].plot(_x(case, np.interp(depth, inr_reference["dense_depth_m"],
                                         inr_reference["dense_log10_model"])),
@@ -255,12 +308,15 @@ def plot_posterior_comparison(case: CaseData, inr_samples: np.ndarray,
 
 
 def run_posterior_workflow(config_path: Path, result_root: Path,
-                           reference_method: str, burn: int = 2000,
-                           steps: int = 4000, thin: int = 10,
+                           reference_method: str, burn: int = 20000,
+                           steps: int = 250000, thin: int = 50,
                            walkers: int | None = None, seed: int = 2026,
                            target_rms: float = 1.0,
                            reference_seed: int = 0,
-                           device_name: str = "cpu") -> Path:
+                           device_name: str = "cpu",
+                           min_steps: int = 40000,
+                           check_every: int = 20000,
+                           required_passes: int = 2) -> Path:
     configure_plotting()
     case = load_case(config_path)
     reference_method = reference_method.lower()
@@ -275,7 +331,9 @@ def run_posterior_workflow(config_path: Path, result_root: Path,
         reference = invert_occam(case, config)
     lower, upper = case.posterior_bounds
     start = np.clip(reference["log10_model"], lower + 1e-6, upper - 1e-6)
-    samples, diagnostics = run_mcmc(case, start, burn, steps, thin, walkers, seed)
+    samples, diagnostics = run_mcmc(
+        case, start, burn, steps, thin, walkers, seed,
+        min_steps, check_every, required_passes)
     q = np.percentile(samples, [2.5, 50, 97.5], axis=0)
     diagnostics.update({
         "dataset": case.display_name,
@@ -310,10 +368,12 @@ def run_posterior_workflow(config_path: Path, result_root: Path,
 
 
 def run_posterior_comparison_workflow(
-        config_path: Path, result_root: Path, burn: int = 2000,
-        steps: int = 4000, thin: int = 10, walkers: int | None = None,
+        config_path: Path, result_root: Path, burn: int = 20000,
+        steps: int = 250000, thin: int = 50, walkers: int | None = None,
         seed: int = 2026, target_rms: float = 1.0,
-        inr_reference_seed: int = 0, device_name: str = "cpu") -> Path:
+        inr_reference_seed: int = 0, device_name: str = "cpu",
+        min_steps: int = 40000, check_every: int = 20000,
+        required_passes: int = 2) -> Path:
     """Compare two independent ensembles targeting one physical posterior."""
     configure_plotting()
     case = load_case(config_path)
@@ -327,10 +387,12 @@ def run_posterior_comparison_workflow(
     occam_start = np.clip(occam_reference["log10_model"], lower + 1e-6, upper - 1e-6)
     print("Running MCMC initialized from the fresh INR model...")
     inr_samples, inr_diagnostics = run_mcmc(
-        case, inr_start, burn, steps, thin, walkers, seed)
+        case, inr_start, burn, steps, thin, walkers, seed,
+        min_steps, check_every, required_passes)
     print("Running MCMC initialized from the fresh Occam model...")
     occam_samples, occam_diagnostics = run_mcmc(
-        case, occam_start, burn, steps, thin, walkers, seed + 1)
+        case, occam_start, burn, steps, thin, walkers, seed + 1,
+        min_steps, check_every, required_passes)
     inr_q = np.percentile(inr_samples, [2.5, 50, 97.5], axis=0)
     occam_q = np.percentile(occam_samples, [2.5, 50, 97.5], axis=0)
     median_difference = np.abs(inr_q[1] - occam_q[1])

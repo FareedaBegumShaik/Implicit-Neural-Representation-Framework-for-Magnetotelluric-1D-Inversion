@@ -1,306 +1,366 @@
-"""One-truth INR test of thin-conductor longitudinal-conductance equivalence.
+"""Single-truth INR test of lower-crustal conductance equivalence.
 
-The synthetic Earth is 400 ohm m / 30 m, 40 ohm m / 10 m, and a
-1000 ohm m half-space. Each independent INR inversion estimates the three
-resistivities and both finite-layer thicknesses. There is no explicit
-roughness, conductance, thickness, or model regularization term.
+The synthetic Earth contains a 20-km-thick, 100 ohm m lower crust between
+20 and 40 km depth, giving a longitudinal conductance of 200 S. Noise-free
+responses from this model are treated as observations and inverted with the
+submitted INR on a fixed 1-km forward mesh.
 
-The multi-seed distribution is an optimization-initialization ensemble. It
-is evidence of parameter trade-off and optimization stability, not a
-Bayesian posterior distribution.
+The comparison is strictly between the synthetic truth and the recovered INR
+model and response. Independent neural initializations quantify optimization
+sensitivity and the range of acceptable equivalent models; they are not a
+Bayesian posterior sample.
 """
 
 from __future__ import annotations
 
 import csv
-import math
-import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
-import torch
-from matplotlib.colors import Normalize
-from torch import nn
 
-from .forward import joint_rms, mt_forward_numpy, mt_forward_torch
-from .inr import INR1D, SUBMITTED_ARCHITECTURE, initialize_homogeneous
+from .forward import joint_rms, mt_forward_numpy
+from .inr import SUBMITTED_ARCHITECTURE, invert_inr
 from .runtime import (configure_plotting, configure_runtime, fresh_output,
-                      save_figure, set_seed, write_json)
+                      save_figure, write_json)
 from .types import CaseData, RunConfig
 
-TRUE_RHO = np.array([400.0, 40.0, 1000.0])
-TRUE_H = np.array([30.0, 10.0])
-H_LO = np.array([10.0, 1.0])
-H_HI = np.array([55.0, 25.0])
-MODEL_DEPTH_MAX_M = 100.0
+# Synthetic reference model. Resistivity is in ohm m; thickness is in m.
+TRUE_RHO = np.array([1.0e4, 100.0, 1.0e3])
+TRUE_H = np.array([20.0e3, 20.0e3])
+
+PERIOD_S = np.logspace(-3.0, 3.0, 61)
+FREQUENCY_HZ = 1.0 / PERIOD_S
+CRUST_BASE_M = 40.0e3
+INVERSION_BASE_M = 60.0e3
+CELL_THICKNESS_M = 1.0e3
+RHO_ERROR_FRACTION = 0.05
+SIGMA_LOG10_RHO = np.log10(1.0 + RHO_ERROR_FRACTION)
+SIGMA_PHASE_DEG = np.degrees(np.arctan(RHO_ERROR_FRACTION))
 
 
 def _synthetic_case() -> CaseData:
-    """Noise-free MT response with error floors defining acceptable misfit."""
-    # 35 logarithmic samples over T = 10^-7 to 10^0 s.  The equivalent
-    # frequency array is stored in ascending order from 10^0 to 10^7 Hz.
-    frequency = np.logspace(0.0, 7.0, 35)
-    log_rho, phase = mt_forward_numpy(np.log10(TRUE_RHO), TRUE_H, frequency)
+    """Return synthetic observations and the fixed INR forward mesh."""
+    log_rho, phase = mt_forward_numpy(
+        np.log10(TRUE_RHO), TRUE_H, FREQUENCY_HZ)
+    boundaries = np.arange(CELL_THICKNESS_M, INVERSION_BASE_M + 0.5,
+                           CELL_THICKNESS_M)
+    thickness = np.diff(np.r_[0.0, boundaries])
+    midpoints = np.r_[boundaries - 0.5 * CELL_THICKNESS_M,
+                      INVERSION_BASE_M]
     return CaseData(
-        key="conductance_equivalence", display_name="Thin-conductor equivalence",
-        frequencies_hz=frequency, log10_rho_obs=log_rho, phase_obs_deg=phase,
-        sigma_log10_rho=np.full(frequency.size, 0.03),
-        sigma_phase_deg=np.full(frequency.size, 1.0),
-        boundaries_m=np.cumsum(TRUE_H), thickness_m=TRUE_H.copy(),
-        midpoints_m=np.array([15.0, 35.0, 70.0]), zmax_m=MODEL_DEPTH_MAX_M,
-        plot_max_depth_m=MODEL_DEPTH_MAX_M, log_depth=False,
-        model_x="resistivity", inr_activation="sigmoid",
-        inr_output_offset=1.0, inr_output_scale=2.35,
-        learning_rate=2.0e-3, max_epochs=4000, prior_mean=2.0,
-        prior_level_sd=1.0, prior_difference_sd=0.35,
-        posterior_bounds=(1.0, 3.35), true_rho=TRUE_RHO.copy(),
-        true_thickness_m=TRUE_H.copy(), metadata={"noise_added": False})
-
-
-def _logit(value: np.ndarray) -> np.ndarray:
-    value = np.clip(value, 1.0e-6, 1.0 - 1.0e-6)
-    return np.log(value / (1.0 - value))
-
-
-def _physical_thickness(raw: torch.Tensor) -> torch.Tensor:
-    low = torch.as_tensor(H_LO, dtype=raw.dtype, device=raw.device)
-    high = torch.as_tensor(H_HI, dtype=raw.dtype, device=raw.device)
-    return low + (high - low) * torch.sigmoid(raw)
-
-
-def _sample_depths(thickness: torch.Tensor) -> torch.Tensor:
-    h1, h2 = thickness[0], thickness[1]
-    physical = torch.stack((0.5 * h1, h1 + 0.5 * h2,
-                            0.5 * (h1 + h2 + MODEL_DEPTH_MAX_M)))
-    return (2.0 * physical / MODEL_DEPTH_MAX_M - 1.0).unsqueeze(1)
-
-
-def _initialize_network(model: INR1D, starting_log10_rho: float) -> None:
-    for module in model.modules():
-        if isinstance(module, nn.Linear):
-            nn.init.xavier_uniform_(module.weight)
-            nn.init.zeros_(module.bias)
-    initialize_homogeneous(model, starting_log10_rho)
-
-
-def _invert(case: CaseData, config: RunConfig, seed: int,
-            device: torch.device) -> dict[str, Any]:
-    set_seed(seed)
-    dtype = torch.float32
-    model = INR1D(case.inr_activation, case.inr_output_offset,
-                  case.inr_output_scale, SUBMITTED_ARCHITECTURE).to(device, dtype=dtype)
-    _initialize_network(model, math.log10(config.starting_rho_ohm_m))
-    rng = np.random.default_rng(seed)
-    h0 = rng.uniform(H_LO, H_HI)
-    raw_h = nn.Parameter(torch.as_tensor(
-        _logit((h0 - H_LO) / (H_HI - H_LO)), dtype=dtype, device=device))
-    optimizer = torch.optim.Adam((
-        {"params": model.parameters(), "lr": case.learning_rate},
-        {"params": [raw_h], "lr": 1.0e-2}))
-    frequency = torch.as_tensor(case.frequencies_hz, dtype=dtype, device=device)
-    observed_rho = torch.as_tensor(case.log10_rho_obs, dtype=dtype, device=device)
-    observed_phase = torch.as_tensor(case.phase_obs_deg, dtype=dtype, device=device)
-    sigma_rho = torch.as_tensor(case.sigma_log10_rho, dtype=dtype, device=device)
-    sigma_phase = torch.as_tensor(case.sigma_phase_deg, dtype=dtype, device=device)
-    history: list[float] = []
-    if device.type == "cuda":
-        torch.cuda.synchronize(device)
-    started = time.perf_counter()
-    for epoch in range(1, case.max_epochs + 1):
-        optimizer.zero_grad(set_to_none=True)
-        thickness = _physical_thickness(raw_h)
-        log_model = model(_sample_depths(thickness)).flatten()
-        pred_rho, pred_phase = mt_forward_torch(log_model, thickness, frequency)
-        residual = torch.cat(((pred_rho - observed_rho) / sigma_rho,
-                              (pred_phase - observed_phase) / sigma_phase))
-        loss = torch.mean(residual.square())
-        rms = float(torch.sqrt(loss).detach())
-        history.append(rms)
-        if epoch >= config.min_epochs and rms <= config.target_rms:
-            break
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
-        optimizer.step()
-    if device.type == "cuda":
-        torch.cuda.synchronize(device)
-    elapsed = time.perf_counter() - started
-    with torch.inference_mode():
-        thickness = _physical_thickness(raw_h)
-        log_model = model(_sample_depths(thickness)).flatten()
-        pred_rho, pred_phase = mt_forward_torch(log_model, thickness, frequency)
-    rho = torch.pow(10.0, log_model).cpu().numpy().astype(float)
-    h = thickness.cpu().numpy().astype(float)
-    pred_rho_np = pred_rho.cpu().numpy().astype(float)
-    pred_phase_np = pred_phase.cpu().numpy().astype(float)
-    final_rms = joint_rms(pred_rho_np, pred_phase_np, case)
-    return {"seed": seed, "success": bool(final_rms <= config.target_rms),
-            "rms": final_rms, "epochs": epoch, "time_s": elapsed,
-            "rho": rho, "h": h, "conductance_s": float(h[1] / rho[1]),
-            "log10_rho_pred": pred_rho_np, "phase_pred_deg": pred_phase_np,
-            "history": np.asarray(history, dtype=float)}
+        key="lower_crust_equivalence",
+        display_name="Lower-crustal conductance equivalence",
+        frequencies_hz=FREQUENCY_HZ.copy(),
+        log10_rho_obs=log_rho,
+        phase_obs_deg=phase,
+        sigma_log10_rho=np.full(PERIOD_S.size, SIGMA_LOG10_RHO),
+        sigma_phase_deg=np.full(PERIOD_S.size, SIGMA_PHASE_DEG),
+        boundaries_m=boundaries,
+        thickness_m=thickness,
+        midpoints_m=midpoints,
+        zmax_m=INVERSION_BASE_M,
+        plot_max_depth_m=INVERSION_BASE_M,
+        log_depth=False,
+        model_x="resistivity",
+        inr_activation="sigmoid",
+        inr_output_offset=0.0,
+        inr_output_scale=5.0,
+        learning_rate=3.0e-3,
+        max_epochs=4000,
+        prior_mean=3.0,
+        prior_level_sd=1.0,
+        prior_difference_sd=0.35,
+        posterior_bounds=(0.0, 5.0),
+        true_rho=TRUE_RHO.copy(),
+        true_thickness_m=TRUE_H.copy(),
+        metadata={
+            "source": "Jones (1992), Electrical conductivity of the continental lower crust, Fig. 3-6",
+            "noise_added": False,
+            "uncertainty": "5% impedance-equivalent error floors",
+        },
+    )
 
 
 def _step_model(rho: np.ndarray, h: np.ndarray,
-                bottom: float = MODEL_DEPTH_MAX_M) -> tuple[np.ndarray, np.ndarray]:
-    depth, value = [0.0], [rho[0]]
-    for index, interface in enumerate(np.cumsum(h)):
+                bottom: float = INVERSION_BASE_M) -> tuple[np.ndarray, np.ndarray]:
+    """Return plotting coordinates for a piecewise-constant Earth model."""
+    resistivity = np.asarray(rho, dtype=float)
+    thickness = np.asarray(h, dtype=float)
+    if resistivity.size != thickness.size + 1:
+        raise ValueError("A layered model needs one more resistivity than thickness.")
+    depth, value = [0.0], [resistivity[0]]
+    for index, interface in enumerate(np.cumsum(thickness)):
         depth.extend((float(interface), float(interface)))
-        value.extend((float(rho[index]), float(rho[index + 1])))
-    depth.append(bottom)
-    value.append(float(rho[-1]))
+        value.extend((float(resistivity[index]), float(resistivity[index + 1])))
+    depth.append(float(bottom))
+    value.append(float(resistivity[-1]))
     return np.asarray(value), np.asarray(depth)
 
 
-def _write_runs(path: Path, results: list[dict[str, Any]]) -> None:
-    fields = ("seed", "success", "rms", "epochs", "time_s", "rho1_ohm_m",
-              "rho2_ohm_m", "rho3_ohm_m", "h1_m", "h2_m",
-              "middle_conductance_S")
+def _conductance_metrics(run: dict[str, Any], case: CaseData) -> dict[str, float]:
+    """Summarize the recovered 20-40 km conductor on the fixed mesh."""
+    centers = case.midpoints_m[:-1]
+    rho = 10.0 ** np.asarray(run["log10_model"][:-1], dtype=float)
+    lower = (centers >= 20.0e3) & (centers < CRUST_BASE_M)
+    total_s = float(np.sum(case.thickness_m[lower] / rho[lower]))
+    conductor = lower & (rho < 1.0e3)
+    if not np.any(conductor):
+        conductor = lower
+    effective_h = float(np.sum(case.thickness_m[conductor]))
+    conductive_s = float(np.sum(case.thickness_m[conductor] / rho[conductor]))
+    effective_rho = effective_h / max(conductive_s, 1.0e-15)
+    return {
+        "lower_crust_conductance_S": total_s,
+        "conductive_part_conductance_S": conductive_s,
+        "effective_conductor_thickness_m": effective_h,
+        "effective_conductor_resistivity_ohm_m": effective_rho,
+    }
+
+
+def _selected(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [run for run in runs if run["success"]] or runs
+
+
+def _write_runs(path: Path, runs: list[dict[str, Any]], case: CaseData) -> None:
+    fields = ("seed", "target_reached", "final_rms", "epochs", "time_s",
+              "lower_crust_conductance_S", "conductive_part_conductance_S",
+              "effective_conductor_thickness_m",
+              "effective_conductor_resistivity_ohm_m")
     with path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
-        for result in results:
-            writer.writerow({"seed": result["seed"], "success": result["success"],
-                             "rms": result["rms"], "epochs": result["epochs"],
-                             "time_s": result["time_s"],
-                             "rho1_ohm_m": result["rho"][0],
-                             "rho2_ohm_m": result["rho"][1],
-                             "rho3_ohm_m": result["rho"][2],
-                             "h1_m": result["h"][0], "h2_m": result["h"][1],
-                             "middle_conductance_S": result["conductance_s"]})
+        for run in runs:
+            values = _conductance_metrics(run, case)
+            writer.writerow({
+                "seed": run["seed"], "target_reached": run["success"],
+                "final_rms": run["final_rms"], "epochs": run["iterations"],
+                "time_s": run["inversion_time_s"], **values,
+            })
 
 
-def _plot_main(case: CaseData, result: dict[str, Any], output: Path) -> None:
-    fig, axes = plt.subplots(1, 3, figsize=(14.2, 4.6))
+def _plot_models_and_data(case: CaseData, runs: list[dict[str, Any]],
+                          output: Path) -> None:
+    chosen = _selected(runs)
+    depth = chosen[0]["dense_depth_m"]
+    model_q = np.percentile(
+        [run["dense_log10_model"] for run in chosen], [2.5, 50.0, 97.5], axis=0)
+    rho_q = np.percentile(
+        [run["log10_rho_pred"] for run in chosen], [2.5, 50.0, 97.5], axis=0)
+    phase_q = np.percentile(
+        [run["phase_pred_deg"] for run in chosen], [2.5, 50.0, 97.5], axis=0)
     true_x, true_y = _step_model(TRUE_RHO, TRUE_H)
-    recovered_x, recovered_y = _step_model(result["rho"], result["h"])
-    axes[0].plot(true_x, true_y, "k-", lw=2.1, label="True")
-    axes[0].plot(recovered_x, recovered_y, "r--", lw=2.1,
-                 label=f"Recovered (seed {result['seed']})")
-    axes[0].set(xscale="log", ylim=(MODEL_DEPTH_MAX_M, 0),
-                xlabel="Resistivity (Ω m)", ylabel="Depth (m)",
-                title="True and recovered models")
-    period = 1.0 / case.frequencies_hz
-    order = np.argsort(period)
+    period, order = 1.0 / case.frequencies_hz, np.argsort(1.0 / case.frequencies_hz)
     observed = 10.0 ** case.log10_rho_obs
     factor = 10.0 ** case.sigma_log10_rho
     yerr = np.vstack((observed - observed / factor, observed * factor - observed))
+
+    fig, axes = plt.subplots(1, 3, figsize=(14.4, 4.8))
+    axes[0].plot(true_x, true_y / 1000.0, "k-", lw=2.2,
+                 label="Synthetic truth")
+    axes[0].fill_betweenx(depth / 1000.0, 10.0 ** model_q[0],
+                          10.0 ** model_q[2], color="#2166ac", alpha=0.18,
+                          label="95% initialization interval")
+    axes[0].plot(10.0 ** model_q[1], depth / 1000.0,
+                 color="#2166ac", lw=2.0,
+                 label="INR ensemble median")
+    axes[0].set(xscale="log", ylim=(INVERSION_BASE_M / 1000.0, 0.0),
+                xlabel="Resistivity (Ω m)", ylabel="Depth (km)",
+                title="(a) True and recovered models")
+
     axes[1].errorbar(period[order], observed[order], yerr=yerr[:, order],
-                     fmt="ko", ms=3.0, capsize=1.5, lw=0.7, label="Synthetic data")
-    axes[1].plot(period[order], 10.0 ** result["log10_rho_pred"][order],
-                 "r-", lw=2.0, label="Recovered response")
+                     fmt="ko", ms=3.0, capsize=1.4, lw=0.7,
+                     label="Synthetic observations")
+    axes[1].fill_between(period[order], 10.0 ** rho_q[0, order],
+                         10.0 ** rho_q[2, order], color="#2166ac", alpha=0.18,
+                         label="95% initialization interval")
+    axes[1].plot(period[order], 10.0 ** rho_q[1, order],
+                 color="#2166ac", lw=2.0, label="INR-predicted response")
     axes[1].set(xscale="log", yscale="log", xlabel="Period (s)",
                 ylabel="Apparent resistivity (Ω m)",
-                title="Apparent-resistivity fit")
+                title="(b) Apparent-resistivity fit")
+
     axes[2].errorbar(period[order], case.phase_obs_deg[order],
                      yerr=case.sigma_phase_deg[order], fmt="ko", ms=3.0,
-                     capsize=1.5, lw=0.7, label="Synthetic data")
-    axes[2].plot(period[order], result["phase_pred_deg"][order],
-                 "r-", lw=2.0, label="Recovered response")
+                     capsize=1.4, lw=0.7, label="Synthetic observations")
+    axes[2].fill_between(period[order], phase_q[0, order], phase_q[2, order],
+                         color="#2166ac", alpha=0.18,
+                         label="95% initialization interval")
+    axes[2].plot(period[order], phase_q[1, order],
+                 color="#2166ac", lw=2.0, label="INR-predicted response")
     axes[2].set(xscale="log", xlabel="Period (s)", ylabel="Phase (degrees)",
-                title="Phase fit")
+                title="(c) Phase fit")
     for axis in axes:
-        axis.grid(True, which="both", alpha=0.25)
-        axis.legend(frameon=False)
-    fig.suptitle("INR thin-conductor equivalence test")
+        axis.grid(True, which="both", ls="--", alpha=0.25)
+        axis.legend(frameon=False, fontsize=7.5)
+    fig.suptitle("INR recovery of a conductance-equivalent lower crust")
     fig.tight_layout()
     save_figure(fig, output / "equivalence_models_and_data")
 
 
-def _plot_histograms(array: np.ndarray, output: Path) -> None:
-    labels = (r"$\rho_1$ (Ω m)", r"$\rho_2$ (Ω m)", r"$\rho_3$ (Ω m)",
-              r"$h_1$ (m)", r"$h_2$ (m)", "Middle-layer S (S)")
-    true_values = (*TRUE_RHO, *TRUE_H, TRUE_H[1] / TRUE_RHO[1])
-    fig, axes = plt.subplots(2, 3, figsize=(12.5, 7.0))
-    for index, (axis, label, truth) in enumerate(zip(axes.flat, labels, true_values)):
-        axis.hist(array[:, index], bins="auto", color="steelblue", alpha=0.78,
-                  edgecolor="white")
-        axis.axvline(truth, color="black", ls="--", lw=1.8,
-                    label=f"True = {truth:g}")
-        axis.axvline(np.median(array[:, index]), color="firebrick", lw=1.8,
-                    label=f"Median = {np.median(array[:, index]):.3g}")
-        axis.set(xlabel=label, ylabel="Count")
-        axis.legend(frameon=False, fontsize=7.5)
-        axis.grid(True, axis="y", alpha=0.2)
-    fig.suptitle("Accepted INR solutions: parameter histograms")
+def _plot_residuals(case: CaseData, runs: list[dict[str, Any]], output: Path) -> None:
+    chosen = _selected(runs)
+    rho = np.median([run["log10_rho_pred"] for run in chosen], axis=0)
+    phase = np.median([run["phase_pred_deg"] for run in chosen], axis=0)
+    period, order = 1.0 / case.frequencies_hz, np.argsort(1.0 / case.frequencies_hz)
+    values = (
+        ((rho - case.log10_rho_obs) / case.sigma_log10_rho,
+         "(a) Apparent-resistivity residuals"),
+        ((phase - case.phase_obs_deg) / case.sigma_phase_deg,
+         "(b) Phase residuals"),
+    )
+    fig, axes = plt.subplots(1, 2, figsize=(12.6, 4.2))
+    for axis, (inr, title) in zip(axes, values):
+        axis.plot(period[order], inr[order], "o-", color="#2166ac", ms=3,
+                  lw=1.4, label="INR ensemble median")
+        axis.axhline(0.0, color="black", lw=0.8)
+        axis.axhspan(-1.0, 1.0, color="0.5", alpha=0.10, label="±1 uncertainty")
+        axis.set(xscale="log", xlabel="Period (s)",
+                 ylabel="Signed normalized residual", title=title)
+        axis.grid(True, which="both", ls="--", alpha=0.25)
+        axis.legend(frameon=False)
     fig.tight_layout()
-    save_figure(fig, output / "equivalence_parameter_histograms")
+    save_figure(fig, output / "equivalence_normalized_residuals")
 
 
-def _plot_correlation(array: np.ndarray, rms: np.ndarray, output: Path) -> float:
-    labels = (r"$\rho_1$", r"$\rho_2$", r"$\rho_3$", r"$h_1$", r"$h_2$", r"$S_2$")
-    correlation = np.corrcoef(array, rowvar=False)
-    rho2_h2 = float(correlation[1, 4])
-    fig, axes = plt.subplots(1, 2, figsize=(11.0, 4.6))
-    image = axes[0].imshow(correlation, vmin=-1, vmax=1, cmap="coolwarm")
-    axes[0].set(xticks=np.arange(6), yticks=np.arange(6),
-                xticklabels=labels, yticklabels=labels,
-                title="Pearson parameter correlation")
-    for row in range(6):
-        for column in range(6):
-            axes[0].text(column, row, f"{correlation[row, column]:.2f}",
-                         ha="center", va="center", fontsize=8,
-                         color="white" if abs(correlation[row, column]) > 0.55 else "black")
-    fig.colorbar(image, ax=axes[0], shrink=0.82, label="Pearson r")
-    scatter = axes[1].scatter(array[:, 1], array[:, 4], c=rms, s=30,
-                              cmap="viridis_r", norm=Normalize(rms.min(), rms.max()),
-                              edgecolor="black", linewidth=0.25)
-    rho_line = np.linspace(max(1.0, array[:, 1].min() * 0.9),
-                           array[:, 1].max() * 1.1, 200)
-    axes[1].plot(rho_line, (TRUE_H[1] / TRUE_RHO[1]) * rho_line,
-                 "k--", lw=1.7, label=r"$h_2/\rho_2=0.25$ S")
-    axes[1].plot(TRUE_RHO[1], TRUE_H[1], "r*", ms=12, label="True layer 2")
-    axes[1].set(xlabel=r"Middle-layer resistivity $\rho_2$ (Ω m)",
-                ylabel=r"Middle-layer thickness $h_2$ (m)",
-                title=fr"Conductance trade-off ($r={rho2_h2:.3f}$)")
-    axes[1].grid(True, alpha=0.25)
-    axes[1].legend(frameon=False)
-    fig.colorbar(scatter, ax=axes[1], label="Final RMS")
-    fig.tight_layout()
-    save_figure(fig, output / "equivalence_correlation_evidence")
-    return rho2_h2
-
-
-def _plot_convergence(result: dict[str, Any], target_rms: float,
+def _plot_convergence(runs: list[dict[str, Any]], target_rms: float,
                       output: Path) -> None:
-    fig, axis = plt.subplots(figsize=(6.5, 4.5))
-    axis.plot(np.arange(1, result["history"].size + 1), result["history"],
-              color="blue", lw=1.8, label="RMS")
+    chosen = _selected(runs)
+    maximum = max(len(run["history"]) for run in chosen)
+    histories = np.empty((len(chosen), maximum), dtype=float)
+    for index, run in enumerate(chosen):
+        history = np.asarray(run["history"], dtype=float)
+        histories[index, :history.size] = history
+        histories[index, history.size:] = history[-1]
+    quantile = np.percentile(histories, [2.5, 50.0, 97.5], axis=0)
+    epoch = np.arange(1, maximum + 1)
+    fig, axis = plt.subplots(figsize=(7.0, 4.6))
+    axis.fill_between(epoch, quantile[0], quantile[2], color="#92c5de",
+                      alpha=0.30, label="95% initialization interval")
+    axis.plot(epoch, quantile[1], color="#2166ac", lw=2.0,
+              label="Median convergence")
     axis.axhline(target_rms, color="black", ls="--", label="Target RMS")
-    axis.set(xlabel="Epoch", ylabel="RMS misfit",
-             title=f"Representative INR convergence (seed {result['seed']})")
-    axis.grid(True, alpha=0.25)
+    axis.set(xlabel="Epoch", ylabel="Joint normalized RMS",
+             title="INR convergence across independent initializations")
+    axis.set_yscale("log")
+    axis.grid(True, which="both", ls="--", alpha=0.25)
     axis.legend(frameon=False)
     fig.tight_layout()
     save_figure(fig, output / "equivalence_rms_convergence")
 
 
-def _write_layer_table(result: dict[str, Any], output: Path) -> None:
+def _plot_conductance(case: CaseData, runs: list[dict[str, Any]], output: Path) -> None:
+    chosen = _selected(runs)
+    metrics = [_conductance_metrics(run, case) for run in chosen]
+    conductance = np.asarray([row["lower_crust_conductance_S"] for row in metrics])
+    rms = np.asarray([run["final_rms"] for run in chosen])
+    times = np.asarray([run["inversion_time_s"] for run in chosen])
+
+    fig, axes = plt.subplots(1, 2, figsize=(11.8, 4.6))
+    axes[0].hist(conductance, bins="auto", color="#4393c3", alpha=0.82,
+                 edgecolor="white")
+    axes[0].axvline(200.0, color="black", ls="--", lw=1.8,
+                    label="True conductance: 200 S")
+    axes[0].axvline(np.median(conductance), color="#2166ac", lw=2.0,
+                    label=f"INR median: {np.median(conductance):.1f} S")
+    axes[0].set(xlabel="Recovered 20–40 km conductance (S)", ylabel="Count",
+                title="(a) Lower-crustal conductance")
+    axes[0].grid(True, axis="y", ls="--", alpha=0.25)
+    axes[0].legend(frameon=False, fontsize=8)
+
+    scatter = axes[1].scatter(conductance, rms, c=times,
+                              cmap="viridis", s=34, edgecolor="black",
+                              linewidth=0.25)
+    axes[1].axvline(200.0, color="black", ls="--", lw=1.5,
+                    label="True conductance")
+    axes[1].axhline(1.0, color="0.35", ls=":", lw=1.5,
+                    label="Target RMS")
+    axes[1].set(xlabel="Recovered 20–40 km conductance (S)",
+                ylabel="Final normalized RMS",
+                title="(b) Fit–conductance relationship")
+    axes[1].grid(True, ls="--", alpha=0.25)
+    axes[1].legend(frameon=False, fontsize=8)
+    fig.colorbar(scatter, ax=axes[1], label="Inversion time (s)")
+    fig.tight_layout()
+    save_figure(fig, output / "equivalence_conductance_evidence")
+
+    rows = [{"seed": run["seed"], "final_rms": run["final_rms"], **metric}
+            for run, metric in zip(chosen, metrics)]
+    with (output / "equivalence_conductance_by_run.csv").open(
+            "w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _plot_histograms(case: CaseData, runs: list[dict[str, Any]], output: Path) -> None:
+    chosen = _selected(runs)
+    metrics = [_conductance_metrics(run, case) for run in chosen]
+    values = (
+        ([row["lower_crust_conductance_S"] for row in metrics],
+         "20–40 km conductance (S)", 200.0),
+        ([row["effective_conductor_resistivity_ohm_m"] for row in metrics],
+         "Effective conductor resistivity (Ω m)", 100.0),
+        ([run["final_rms"] for run in chosen], "Final normalized RMS", None),
+        ([run["inversion_time_s"] for run in chosen], "Inversion time (s)", None),
+    )
+    fig, axes = plt.subplots(2, 2, figsize=(10.5, 7.4))
+    for axis, (array, label, truth) in zip(axes.flat, values):
+        data = np.asarray(array)
+        axis.hist(data, bins="auto", color="#4393c3", alpha=0.82,
+                  edgecolor="white")
+        if truth is not None:
+            axis.axvline(truth, color="black", ls="--", lw=1.7,
+                         label=f"True value = {truth:g}")
+        axis.axvline(np.median(data), color="#b2182b", lw=1.8,
+                     label=f"Median = {np.median(data):.3g}")
+        axis.set(xlabel=label, ylabel="Count")
+        axis.grid(True, axis="y", alpha=0.2)
+        axis.legend(frameon=False, fontsize=8)
+    fig.suptitle("Accepted INR solutions: equivalence diagnostics")
+    fig.tight_layout()
+    save_figure(fig, output / "equivalence_parameter_histograms")
+
+
+def _write_model_table(output: Path, runs: list[dict[str, Any]],
+                       case: CaseData) -> None:
+    metrics = [_conductance_metrics(run, case) for run in _selected(runs)]
+    recovered = {key: float(np.median([row[key] for row in metrics]))
+                 for key in metrics[0]}
     rows = [
-        ("Layer 1", TRUE_RHO[0], result["rho"][0], TRUE_H[0], result["h"][0],
-         TRUE_H[0] / TRUE_RHO[0], result["h"][0] / result["rho"][0]),
-        ("Layer 2", TRUE_RHO[1], result["rho"][1], TRUE_H[1], result["h"][1],
-         TRUE_H[1] / TRUE_RHO[1], result["conductance_s"]),
-        ("Half-space", TRUE_RHO[2], result["rho"][2], np.nan, np.nan, np.nan, np.nan)]
-    headings = ("Layer", "True ρ (Ω m)", "Recovered ρ (Ω m)",
-                "True h (m)", "Recovered h (m)", "True S (S)", "Recovered S (S)")
-    with (output / "equivalence_layer_values.csv").open("w", newline="", encoding="utf-8") as stream:
+        ("Synthetic truth", "Upper crust", "0–20", 1.0e4, 20.0, 2.0),
+        ("Synthetic truth", "Lower crust", "20–40", 100.0, 20.0, 200.0),
+        ("Synthetic truth", "Upper mantle", ">40", 1.0e3, np.nan, np.nan),
+        ("INR ensemble median", "Effective lower crust", "20–40",
+         recovered["effective_conductor_resistivity_ohm_m"],
+         recovered["effective_conductor_thickness_m"] / 1000.0,
+         recovered["lower_crust_conductance_S"]),
+    ]
+    headings = ("Model", "Region", "Depth (km)", "Resistivity (Ω m)",
+                "Thickness (km)", "Conductance (S)")
+    with (output / "equivalence_model_summary.csv").open(
+            "w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         writer.writerow(headings)
         writer.writerows(rows)
-    display = [[row[0]] + ["—" if np.isnan(value) else f"{value:.4f}" for value in row[1:]]
-               for row in rows]
-    fig, axis = plt.subplots(figsize=(12.5, 2.7))
+    cells = [[row[0], row[1], row[2], f"{row[3]:g}",
+              "—" if np.isnan(row[4]) else f"{row[4]:g}",
+              "—" if np.isnan(row[5]) else f"{row[5]:g}"] for row in rows]
+    fig, axis = plt.subplots(figsize=(10.5, 3.5))
     axis.axis("off")
-    table = axis.table(cellText=display, colLabels=headings, cellLoc="center",
-                       loc="center", colColours=["#eeeeee"] * len(headings))
+    table = axis.table(cellText=cells, colLabels=headings, cellLoc="center",
+                       colLoc="center", bbox=[0.0, 0.0, 1.0, 0.86])
     table.auto_set_font_size(False)
     table.set_fontsize(9)
-    table.scale(1.0, 1.6)
-    axis.set_title(f"True and representative recovered layer values (seed {result['seed']})", pad=12)
-    fig.tight_layout()
-    save_figure(fig, output / "equivalence_layer_values")
+    for (row, _), cell in table.get_celld().items():
+        cell.set_edgecolor("#333333")
+        cell.set_facecolor("#eeeeee" if row == 0 else "white")
+        if row == 0:
+            cell.get_text().set_fontweight("bold")
+    fig.suptitle("True model and median INR equivalent", fontweight="bold")
+    save_figure(fig, output / "equivalence_model_summary")
 
 
 def run_equivalence_workflow(result_root: Path, device_name: str = "cpu",
@@ -308,61 +368,74 @@ def run_equivalence_workflow(result_root: Path, device_name: str = "cpu",
                              max_epochs: int = 4000,
                              target_rms: float = 1.0) -> Path:
     if seeds < 2:
-        raise ValueError("At least two seeds are required for correlation evidence.")
+        raise ValueError("At least two seeds are required for an initialization interval.")
     configure_plotting()
-    output = fresh_output(result_root, "equivalence")
+    output = fresh_output(result_root, "equivalence_inr_single_truth")
     case = _synthetic_case()
     case.max_epochs = max_epochs
     config = RunConfig(target_rms=target_rms, min_epochs=100,
                        patience=max_epochs, device=device_name)
     device = configure_runtime(config)
-    results: list[dict[str, Any]] = []
+
+    invert_inr(replace(case, max_epochs=1), replace(config, min_epochs=2),
+               900_001, device, SUBMITTED_ARCHITECTURE)
+    runs: list[dict[str, Any]] = []
     for index, seed in enumerate(range(first_seed, first_seed + seeds), 1):
-        result = _invert(case, config, seed, device)
-        results.append(result)
+        run = invert_inr(case, config, seed, device, SUBMITTED_ARCHITECTURE)
+        runs.append(run)
+        metric = _conductance_metrics(run, case)
         print(f"Equivalence INR {index}/{seeds}, seed={seed}: "
-              f"{result['time_s']:.3f} s, RMS={result['rms']:.4f}, "
-              f"epochs={result['epochs']}, target={result['success']}")
-    _write_runs(output / "equivalence_all_runs.csv", results)
-    accepted = [result for result in results if result["success"]]
-    if len(accepted) < 2:
-        raise RuntimeError("Fewer than two inversions reached the target. Increase "
-                           "--max-epochs or use a justified larger --target-rms.")
-    representative = min(accepted, key=lambda item: item["rms"])
-    parameter_array = np.asarray([[*result["rho"], *result["h"], result["conductance_s"]]
-                                  for result in accepted])
-    rms = np.asarray([result["rms"] for result in accepted])
-    rho2_h2_correlation = _plot_correlation(parameter_array, rms, output)
-    _plot_histograms(parameter_array, output)
-    _plot_main(case, representative, output)
-    _plot_convergence(representative, target_rms, output)
-    _write_layer_table(representative, output)
-    true_s = float(TRUE_H[1] / TRUE_RHO[1])
-    recovered_s = float(representative["conductance_s"])
+              f"{run['inversion_time_s']:.3f} s, RMS={run['final_rms']:.4f}, "
+              f"epochs={run['iterations']}, S20-40={metric['lower_crust_conductance_S']:.2f} S, "
+              f"target={run['success']}")
+
+    _write_runs(output / "equivalence_all_runs.csv", runs, case)
+    chosen = _selected(runs)
+    metrics = [_conductance_metrics(run, case) for run in chosen]
+    conductance = np.asarray([row["lower_crust_conductance_S"] for row in metrics])
+    median_metrics = {key: float(np.median([row[key] for row in metrics]))
+                      for key in metrics[0]}
+    median_rho = np.median([run["log10_rho_pred"] for run in chosen], axis=0)
+    median_phase = np.median([run["phase_pred_deg"] for run in chosen], axis=0)
+    median_response_rms = joint_rms(median_rho, median_phase, case)
+
+    _plot_models_and_data(case, runs, output)
+    _plot_residuals(case, runs, output)
+    _plot_convergence(runs, target_rms, output)
+    _plot_conductance(case, runs, output)
+    _plot_histograms(case, runs, output)
+    _write_model_table(output, runs, case)
+
     summary = {
-        "experiment": "one synthetic truth inverted from multiple INR initializations",
+        "experiment": "single-truth INR lower-crustal equivalence test",
+        "synthetic_truth": "three-layer reference model",
         "interpretation": "optimization-initialization ensemble, not Bayesian posterior",
-        "architecture": "1-128-128-64-1", "explicit_regularization": False,
+        "architecture": "1-128-128-64-1",
+        "learning_rate": case.learning_rate,
+        "explicit_regularization": False,
+        "period_range_s": [float(PERIOD_S.min()), float(PERIOD_S.max())],
+        "period_count": int(PERIOD_S.size),
+        "inversion_mesh": "1-km fixed layers to 60 km plus half-space",
+        "noise_added": False,
+        "rho_error_fraction": RHO_ERROR_FRACTION,
+        "sigma_log10_rho": float(SIGMA_LOG10_RHO),
+        "sigma_phase_deg": float(SIGMA_PHASE_DEG),
         "true_model": {"rho_ohm_m": TRUE_RHO.tolist(),
-                       "finite_layer_thickness_m": TRUE_H.tolist()},
-        "requested_runs": seeds, "target_converged_runs": len(accepted),
-        "target_rms": target_rms, "representative_seed": representative["seed"],
-        "representative_rms": representative["rms"],
-        "representative_epochs": representative["epochs"],
-        "representative_time_s": representative["time_s"],
-        "recovered_model": {"rho_ohm_m": representative["rho"].tolist(),
-                            "finite_layer_thickness_m": representative["h"].tolist()},
-        "true_middle_conductance_S": true_s,
-        "recovered_middle_conductance_S": recovered_s,
-        "middle_conductance_relative_error_percent": 100.0 * (recovered_s - true_s) / true_s,
-        "rho2_h2_Pearson_correlation": rho2_h2_correlation,
-        "median_inversion_time_s": float(np.median([r["time_s"] for r in results]))}
+                       "finite_thickness_m": TRUE_H.tolist(),
+                       "lower_crust_conductance_S": 200.0},
+        "requested_runs": seeds,
+        "target_converged_runs": len([run for run in runs if run["success"]]),
+        "target_rms": target_rms,
+        "displayed_solution": "ensemble median of target-converged runs",
+        "ensemble_median_response_rms": median_response_rms,
+        "median_epochs": float(np.median([run["iterations"] for run in chosen])),
+        "median_conductance_metrics": median_metrics,
+        "median_lower_crust_conductance_S": float(np.median(conductance)),
+        "p2_5_lower_crust_conductance_S": float(np.percentile(conductance, 2.5)),
+        "p97_5_lower_crust_conductance_S": float(np.percentile(conductance, 97.5)),
+        "median_inversion_time_s": float(np.median(
+            [run["inversion_time_s"] for run in runs])),
+    }
     write_json(output / "equivalence_summary.json", summary)
-    print("\nRepresentative recovered physical model")
-    print(f"Layer 1: rho={representative['rho'][0]:.4f} ohm m, h={representative['h'][0]:.4f} m")
-    print(f"Layer 2: rho={representative['rho'][1]:.4f} ohm m, h={representative['h'][1]:.4f} m")
-    print(f"Half-space: rho={representative['rho'][2]:.4f} ohm m")
-    print(f"Middle-layer conductance: true={true_s:.6f} S, recovered={recovered_s:.6f} S")
-    print(f"rho2-h2 Pearson correlation across accepted runs: {rho2_h2_correlation:.4f}")
     print(f"Equivalence outputs written to {output.resolve()}")
     return output

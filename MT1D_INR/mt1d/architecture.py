@@ -39,6 +39,16 @@ def _network(hidden: tuple[int, ...]) -> str:
     return "-".join(map(str, (1, *hidden, 1)))
 
 
+def _heatmap_text_color(value: float, matrix: np.ndarray) -> str:
+    """Use black only on the bright-yellow end of a viridis heatmap."""
+    finite = np.asarray(matrix, dtype=float)[np.isfinite(matrix)]
+    if finite.size == 0 or not np.isfinite(value):
+        return "white"
+    lower, upper = float(np.min(finite)), float(np.max(finite))
+    scaled = 0.0 if upper <= lower else (float(value) - lower) / (upper - lower)
+    return "black" if scaled >= 0.80 else "white"
+
+
 def _model_rmse(run: dict[str, Any], case: Any) -> float:
     depth = run["dense_depth_m"]
     squared = (run["dense_log10_model"] - true_log_profile(case, depth)) ** 2
@@ -175,7 +185,7 @@ def _plot_grid(groups: dict[str, list[dict[str, Any]]],
                 text = f"{value:,.0f}" if key == "trainable_parameters" else f"{value:.3f}"
                 axis.text(column, row, text, ha="center", va="center",
                           fontsize=7,
-                          color="white" if value > np.nanmedian(matrices[key]) else "black")
+                          color=_heatmap_text_color(value, matrices[key]))
         fig.colorbar(image, ax=axis, shrink=0.82)
     fig.suptitle("Synthetic INR width-depth interaction study", fontsize=15)
     fig.tight_layout()
