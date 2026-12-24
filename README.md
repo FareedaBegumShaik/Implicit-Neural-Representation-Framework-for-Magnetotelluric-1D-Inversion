@@ -1,3 +1,6 @@
+# ResearchPaper
+Go through this link for detailed report of this work: https://doi.org/10.1111/1365-2478.70295
+
 # ResearchWork
 
 This repository contains python codes, datasets, numerical experiments and results related to MT1D inversion using Implicit Neural Representation (INR).
