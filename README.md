@@ -1,5 +1,5 @@
 # ResearchPaper
-Go through this link for detailed report of this work: https://doi.org/10.1111/1365-2478.70295
+Go through this link for detailed report of this work in Geophysical Prospecting Journal: https://doi.org/10.1111/1365-2478.70295
 
 # ResearchWork
 
